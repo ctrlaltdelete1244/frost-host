@@ -284,7 +284,17 @@ const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt
 const store={get(k,d){try{const v=localStorage.getItem("frost."+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem("frost."+k,JSON.stringify(v))}catch(e){}}};
 const ALPHA="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PREFIX="frostroom-";
-const PEER_OPTS={debug:0,config:{iceServers:[{urls:"stun:stun.l.google.com:19302"}]}};
+const PEER_OPTS={debug:0,config:{iceServers:[
+ {urls:"stun:stun.l.google.com:19302"},
+ {urls:"stun:stun.relay.metered.ca:80"},
+ {urls:"turn:global.relay.metered.ca:80",username:"77f586932ae039da8795806d",credential:"v8OCY2c0YRpYIduF"},
+ {urls:"turn:global.relay.metered.ca:80?transport=tcp",username:"77f586932ae039da8795806d",credential:"v8OCY2c0YRpYIduF"},
+ {urls:"turn:global.relay.metered.ca:443",username:"77f586932ae039da8795806d",credential:"v8OCY2c0YRpYIduF"},
+ {urls:"turns:global.relay.metered.ca:443?transport=tcp",username:"77f586932ae039da8795806d",credential:"v8OCY2c0YRpYIduF"}
+]}};
+function logIce(c,kind){const pc=c&&c.peerConnection;if(!pc||pc._frostIce)return;pc._frostIce=1;
+  console.log("[Frost] "+kind+" "+c.peer+" ICE:",pc.iceConnectionState);
+  pc.addEventListener("iceconnectionstatechange",()=>console.log("[Frost] "+kind+" "+c.peer+" ICE:",pc.iceConnectionState))}
 const ADJ=["Quiet","Gentle","Misty","Velvet","Sunny","Calm","Silver","Amber","Lucky","Snowy","Breezy","Mellow","Soft","Bright","Hazy","Cozy"];
 const ANI=["Otter","Fox","Heron","Lynx","Panda","Robin","Finch","Hare","Koala","Moth","Seal","Wren","Badger","Owl","Swan","Deer"];
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -306,7 +316,7 @@ const S={name:store.get("name","")||randName(),autoSend:store.get("autoSend",fal
 function hue(s){let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h%360}
 function initials(n){const p=(n||"?").trim().split(/\s+/);return((p[0]||"?")[0]+(p[1]?p[1][0]:"")).toUpperCase()}
 function avatar(name,pid){const a=el("div","av",initials(name));const h=hue(name||"?");
-  a.style.backgroundColor=`hsl(${h} 45% 38%)`;a.style.backgroundImage=`linear-gradient(135deg,hsl(${h} 48% 42%),hsl(${(h+50)%360} 45% 36%))`;if(pid)a.dataset.pid=pid;return a}
+  a.style.backgroundColor=`hsl(${h} 45% 29%)`;a.style.backgroundImage=`linear-gradient(135deg,hsl(${h} 48% 30%),hsl(${(h+50)%360} 45% 28%))`;if(pid)a.dataset.pid=pid;return a}
 const fmtTime=ts=>new Date(ts).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
 
 /* ---------- welcome ---------- */
@@ -332,7 +342,7 @@ function hostRoom(code,reopen,tries){
   tries=tries||0;const p=new Peer(PREFIX+code,PEER_OPTS);S.peer=p;
   p.on("open",id=>{S.isHost=true;S.myId=id;S.code=code;S.members=new Map([[id,me()]]);
     enterRoom();if(reopen){hideNotice();sys("You re-opened the room")}else sys("Room created. Share the code to invite people");renderMembers()});
-  p.on("connection",conn=>{conn.on("data",d=>hostHandle(conn,d));conn.on("close",()=>dropConn(conn));conn.on("error",()=>dropConn(conn))});
+  p.on("connection",conn=>{logIce(conn,"data");conn.on("open",()=>logIce(conn,"data"));conn.on("data",d=>hostHandle(conn,d));conn.on("close",()=>dropConn(conn));conn.on("error",()=>dropConn(conn))});
   bindCalls(p);
   p.on("disconnected",()=>{if(!S.leaving&&S.peer===p)try{p.reconnect()}catch(e){}});
   p.on("error",err=>{
@@ -346,18 +356,18 @@ function joinRoom(code,fromRoom){
   const p=new Peer(PEER_OPTS);S.peer=p;let done=false;
   const fail=msg=>{if(done)return;done=true;try{p.destroy()}catch(e){}S.peer=null;
     if(fromRoom)showNotice(msg);else failWelcome(msg)};
-  const timer=setTimeout(()=>fail("No room with that code"),12000);
-  p.on("open",id=>{S.myId=id;const conn=p.connect(PREFIX+code,{reliable:true,metadata:{name:S.name}});
+  const timer=setTimeout(()=>fail("Couldn't connect to that room. Check the code, or your network may be blocking it."),20000);
+  p.on("open",id=>{S.myId=id;const conn=p.connect(PREFIX+code,{reliable:true,metadata:{name:S.name}});logIce(conn,"data");
     conn.on("open",()=>{done=true;clearTimeout(timer);S.hostConn=conn;S.isHost=false;S.code=code;
       conn.send({t:"hello",name:S.name});enterRoom();if(fromRoom)hideNotice()});
     conn.on("data",d=>guestHandle(d));
     conn.on("close",()=>{if(S.hostConn===conn)hostGone()});
-    conn.on("error",()=>{});
+    conn.on("error",e=>{console.log("[Frost] data connection error",e);if(!done){clearTimeout(timer);fail("Couldn't connect to that room")}});
   });
   bindCalls(p);
   p.on("disconnected",()=>{if(!S.leaving&&S.peer===p)try{p.reconnect()}catch(e){}});
   p.on("error",err=>{if(err.type==="peer-unavailable"){clearTimeout(timer);fail("No room with that code")}
-    else if(!done){clearTimeout(timer);fail(netMsg(err))}});
+    else if(!done){clearTimeout(timer);fail(err.type==="network"||err.type==="webrtc"?"Couldn't connect to that room":netMsg(err))}});
 }
 function netMsg(err){return err&&err.type==="browser-incompatible"?"This browser can't do peer-to-peer chat.":
   err&&(err.type==="network"||err.type==="server-error"||err.type==="socket-error")?"Couldn't reach the Frost server. Check your connection.":"Something went wrong. Try again."}
@@ -502,7 +512,7 @@ async function joinVoice(){if(S.inVoice||!S.code||!S.peer)return;
   S.inVoice=true;S.muted=false;voiceUI();meter(S.myId,S.local);
   for(const m of S.members.values())if(m.id!==S.myId&&m.inVoice){try{const call=S.peer.call(m.id,S.local,{metadata:{name:S.name}});if(call)wireCall(call)}catch(e){}}
   send({t:"state",inVoice:true,muted:false});renderMembers();refreshMics()}
-function wireCall(call){const id=call.peer;const old=S.calls.get(id);if(old&&old!==call){S.calls.delete(id);try{old.close()}catch(e){}}S.calls.set(id,call);
+function wireCall(call){const id=call.peer;const old=S.calls.get(id);if(old&&old!==call){S.calls.delete(id);try{old.close()}catch(e){}}S.calls.set(id,call);logIce(call,"voice");
   call.on("stream",st=>{let a=S.audios.get(id);if(!a){a=document.createElement("audio");a.autoplay=true;a.hidden=true;document.body.appendChild(a);S.audios.set(id,a)}
     a.srcObject=st;a.play().catch(()=>{});meter(id,st)});
   const end=()=>{if(S.calls.get(id)===call)closeCall(id)};call.on("close",end);call.on("error",end)}
